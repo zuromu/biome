@@ -551,6 +551,29 @@ fn   main() {}
 }
 
 #[test]
+fn format_markdown_html_block_keeps_leading_comment_once() {
+    let fs = MemoryFileSystem::default();
+    let mut console = BufferConsole::default();
+
+    fs.insert(
+        Utf8Path::new("biome.json").into(),
+        r#"{ "html": { "formatter": { "enabled": true } } }"#.as_bytes(),
+    );
+
+    let file_path = Utf8Path::new("file.md");
+    fs.insert(file_path.into(), "<!-- foo -->*bar*\n".as_bytes());
+
+    let (fs, result) = run_cli(
+        fs,
+        &mut console,
+        Args::from(["format", "--write", file_path.as_str()].as_slice()),
+    );
+
+    assert!(result.is_ok(), "run_cli returned {result:?}");
+    assert_file_contents(&fs, file_path, "<!-- foo -->*bar*\n");
+}
+
+#[test]
 fn format_markdown_embeds_keep_markdown_layout() {
     let fs = MemoryFileSystem::default();
     let mut console = BufferConsole::default();
