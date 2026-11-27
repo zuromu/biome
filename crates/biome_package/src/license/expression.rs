@@ -73,20 +73,29 @@ impl<'a> SpdxExpression<'a> {
     pub fn check_trust(&self, config: &TrustConfig<'_>) -> Result<(), RejectReason> {
         match self {
             Self::Id(id) => {
+                // `<id>+` means "this version or any later one", so it is judged as `<id>`.
+                let base = id
+                    .strip_suffix('+')
+                    .filter(|base| !base.is_empty())
+                    .unwrap_or(id);
+                let listed = |list: &[Box<str>]| {
+                    list.iter().any(|entry| {
+                        entry.eq_ignore_ascii_case(id) || entry.eq_ignore_ascii_case(base)
+                    })
+                };
+
                 // Deny always wins
-                let denied = config.deny.iter().any(|d| d.eq_ignore_ascii_case(id));
-                if denied {
+                if listed(config.deny) {
                     return Err(RejectReason::Denied);
                 }
 
                 // Check if explicitly allowed (bypasses SPDX, OSI, and FSF checks)
-                let allowed = config.allow.iter().any(|a| a.eq_ignore_ascii_case(id));
-                if allowed {
+                if listed(config.allow) {
                     return Ok(());
                 }
 
                 // Must be a valid SPDX identifier
-                let Some(license) = LICENSE_LIST.find(id) else {
+                let Some(license) = LICENSE_LIST.find(base) else {
                     return Err(RejectReason::Untrusted);
                 };
 
@@ -393,6 +402,44 @@ mod tests {
             expr.check_trust(&config(&[], &deny)),
             Err(RejectReason::Denied)
         );
+    }
+
+    #[test]
+    fn trust_or_later_suffix() {
+        for id in ["Apache-2.0+", "MPL-2.0+"] {
+            let expr = SpdxExpression::parse(id).unwrap();
+            assert!(expr.check_trust(&config(&[], &[])).is_ok(), "{id}");
+        }
+        assert_eq!(
+            SpdxExpression::parse("foo+")
+                .unwrap()
+                .check_trust(&config(&[], &[])),
+            Err(RejectReason::Untrusted)
+        );
+        assert_eq!(
+            SpdxExpression::parse("+")
+                .unwrap()
+                .check_trust(&config(&[], &[])),
+            Err(RejectReason::Untrusted)
+        );
+    }
+
+    #[test]
+    fn trust_or_later_suffix_follows_deny_and_osi() {
+        let deny = boxed(&["GPL-2.0-only"]);
+        let expr = SpdxExpression::parse("GPL-2.0-only+").unwrap();
+        assert_eq!(
+            expr.check_trust(&config(&[], &deny)),
+            Err(RejectReason::Denied)
+        );
+
+        let expr = SpdxExpression::parse("Abstyles+").unwrap();
+        let config = TrustConfig {
+            require_osi_approved: true,
+            ignore_deprecated: true,
+            ..TrustConfig::default()
+        };
+        assert_eq!(expr.check_trust(&config), Err(RejectReason::NotOsiApproved));
     }
 
     #[test]
